@@ -37,14 +37,15 @@ test('authentication and paid download failures do not create outputs', async ()
 test('download verifies bytes, does not overwrite, and removes partial files', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'netease-test-'));
   const original = globalThis.fetch;
-  globalThis.fetch = async () => new Response(Buffer.from('fLaC-test-audio'));
+  const bytes = Buffer.from('CTENFDAM-test-audio');
+  globalThis.fetch = async () => new Response(bytes);
   const m = new Music({
-    song_download_url_v1: async () => ({body: {code: 200, data: {url: 'https://m1.music.126.net/audio', size: Buffer.byteLength('fLaC-test-audio')}}}),
+    song_download_url_v1: async () => ({body: {code: 200, data: {url: 'https://m1.music.126.net/audio', size: bytes.length}}}),
     song_detail: async () => ({body: {code: 200, songs: [{name: 'test', ar: [{name: 'A'}]}]}}),
   }, {cookie: 'test'});
   try {
     const d = await m.download({id: 1, output_dir: dir});
-    assert.equal(d.format, 'flac');
+    assert.equal(d.format, 'ncm');
     await assert.rejects(m.download({id: 1, output_dir: dir}), {code: 'EEXIST'});
     assert.equal((await fs.readdir(dir)).length, 1);
     globalThis.fetch = async () => new Response('short');

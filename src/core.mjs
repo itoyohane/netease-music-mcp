@@ -4,6 +4,7 @@ import os from 'node:os';
 import { randomUUID, createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { writeAudioTags } from './audio-tags.mjs';
 
 const exec = promisify(execFile);
 export const stateDir = process.env.NETEASE_STATE_DIR || path.join(os.homedir(), '.netease-music-plugin');
@@ -205,8 +206,16 @@ export class Music {
       const header = Buffer.alloc(16);
       try { await handle.read(header, 0, 16, 0); } finally { await handle.close(); }
       const type = audioType(header);
-      const name = safeName(`${details?.name || id} - ${(details?.ar || []).map(a => a.name).join(', ')} [${id}]`);
+      const title = details?.name?.trim();
+      if (!title) throw new Error('缺少曲目标题，无法保存和标记下载文件。');
+      const artists = (details.ar || details.artists || []).map(artist => artist.name?.trim()).filter(Boolean);
+      const album = (details.al || details.album)?.name;
+      const name = safeName(artists.length ? `${artists.join(',')} - ${title}` : title);
       const target = path.join(dir, `${name}.${type}`);
+      if (type === 'mp3' || type === 'flac') {
+        writeAudioTags(temp, type, {title, artists, album, track: details.no});
+        size = (await fs.stat(temp)).size;
+      }
       await fs.copyFile(temp, target, 1); // COPYFILE_EXCL: preserve existing files.
       return {path: target, bytes: size, format: type, requested_quality: quality,
         actual_bitrate: data.br, needs_ncm_conversion: type === 'ncm',

@@ -35,6 +35,8 @@ npm run doctor
 
 下载权限取决于账号和曲目。转换 NCM 时需将 [ncmdump](https://github.com/taurusxin/ncmdump/releases) 加入 PATH，或用 `NCMDUMP_PATH` 指向其可执行文件。输出沿用源音频的 MP3 或 FLAC 编码，原文件会保留。
 
+下载文件以 `歌手 - 歌名` 命名。MP3 和 FLAC 会写入歌名、歌手、专辑及网易云提供的曲序，方便播放器识别。遇到同名文件时可另选目录。
+
 下载接口报错、额度受限或未返回完整曲目地址时，`download` 默认按 [DownList](https://github.com/xxxkjing/DownList) 的思路尝试网易云桌面播放接口。回退沿用本机登录和请求音质，校验歌曲 ID、试听标记与原曲时长（允许 2 秒误差），随后检查文件大小、MD5 和实际格式。它不重置账号额度，也不保证每首歌可用。传入 `playback_fallback: false` 可关闭回退。返回的 `source` 为 `download` 或 `downlist_player`；回退结果附带 `primary_failure`，便于批量任务准确汇总失败。
 
 ## 会话存储与开发

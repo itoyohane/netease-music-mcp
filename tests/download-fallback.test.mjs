@@ -7,7 +7,7 @@ import {createHash, createDecipheriv} from 'node:crypto';
 import {Music} from '../src/core.mjs';
 import {playerUrl} from '../src/player-url.mjs';
 
-const bytes = Buffer.from('fLaC-complete-audio');
+const bytes = Buffer.from('CTENFDAM-complete-audio');
 const complete = {id: 1, code: 200, url: 'https://m1.music.126.net/song', time: 180000,
   size: bytes.length, md5: createHash('md5').update(bytes).digest('hex')};
 const response = data => ({body: {code: 200, data}});

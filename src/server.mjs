@@ -3,7 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { music } from './runtime.mjs';
 
-const server = new McpServer({name: 'netease-music', version: '0.1.3'});
+const server = new McpServer({name: 'netease-music', version: '0.1.4'});
 const id = z.number().int().positive();
 const directory = z.string().min(1).describe('用户指定的本机绝对目录');
 const tools = [
