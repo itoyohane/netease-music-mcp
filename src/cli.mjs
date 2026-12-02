@@ -1,5 +1,6 @@
 import {music} from './runtime.mjs';
-const commands = new Set(['status', 'login_qr', 'login_check', 'login_browser', 'logout', 'daily', 'search', 'playlists', 'playlist', 'download', 'convert_ncm']);
+const commands = new Set(['status', 'login_qr', 'login_check', 'login_browser', 'logout', 'daily',
+  'daily_mix_preview', 'daily_mix_publish', 'search', 'playlists', 'playlist', 'download', 'convert_ncm']);
 try {
   const command = process.argv[2] || 'status';
   if (!commands.has(command)) throw new Error(`可用命令：${[...commands].join(', ')}`);

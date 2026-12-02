@@ -29,6 +29,7 @@ Ask the assistant to show a login QR code. Scan it in the NetEase Cloud Music mo
 | Try asking | Tools |
 | --- | --- |
 | Show today's recommendations in order, with artist names. | `daily` |
+| Preview a daily mix of dream pop and shoegaze, then let me review the tracks before creating a private playlist. | `daily_mix_preview`, `daily_mix_publish` |
 | Read every page of my commute playlist. Which five artists appear most often? | `playlists`, `playlist` |
 | Find the version of Ten Years on Black, White & Grey and download it to `D:\Music` | `search`, `download` |
 | Convert `D:\Music\demo.ncm` → `D:\Music\Converted` | `convert_ncm` |
@@ -38,6 +39,34 @@ Downloads require permission for the selected track. For NCM conversion, install
 Downloads use `Artist - Title` filenames. MP3 and FLAC files include the title, artists, album and track number when supplied by NetEase. If the same name already exists, choose a different output folder.
 
 If the download endpoint fails or does not provide a complete-track URL, `download` automatically tries the NetEase desktop player endpoint using the approach described by [DownList](https://github.com/xxxkjing/DownList). It reuses the local session and requested quality, rejects trials, checks the track ID and duration (within two seconds), then verifies file size, MD5 and actual format. This does not reset account quotas or guarantee availability. Set `playback_fallback: false` to disable it. Results expose `source` (`download` or `downlist_player`) and, when applicable, `primary_failure` for batch reporting.
+
+## Build a custom daily mix
+
+Call `daily_mix_preview` while signed in. Use your local date and keep the same `profile_id` on later days to reuse the mix's publication history.
+
+```json
+{
+  "profile_id": "evenings",
+  "date": "2026-12-02",
+  "genres": [
+    {"name": "Dream Pop", "aliases": ["梦幻流行"], "weight": 2},
+    {"name": "Shoegaze", "aliases": ["盯鞋"], "weight": 1}
+  ],
+  "count": 20,
+  "exploration_count": 2,
+  "exclude_recent": true
+}
+```
+
+`genres` takes 1–20 distinct subgenre or topic names. For each one, you can add up to three `aliases`, up to five known `seed_song_ids` for similar-track lookup, and a `style_tag_id` if you have verified the corresponding NetEase style tag. The default `weight` is 1. `count` defaults to 20 and must be at least the number of genres and at most 100. `exploration_count` caps exploration tracks, defaults to 0, and must be at most `count`. With `exclude_recent` enabled, the preview omits tracks published for this account and profile during the preceding seven dates.
+
+If you like a song but want to leave it out of Liquid DnB, ask your assistant to save its ID under that genre's `exclude_song_ids` for future previews. Each genre accepts up to 100 excluded IDs. The song can still appear under other genres with matching evidence.
+
+The preview saves a local plan and returns `plan_id`, `profile_id`, `date`, `count`, `tracks`, `distribution`, `warnings`, and `complete`. Each track lists its assigned genre, reason, and evidence, such as a matching playlist or an explicitly supplied style tag. `distribution` shows the selected track count per genre. A complete plan fills the requested count and includes every genre. You can retry a preview with the same parameters when sources have gaps.
+
+Run `daily_mix_publish` with `{"plan_id":"<plan_id from preview>"}` to publish a complete plan as a private playlist in the same account. A partial retry appends missing planned tracks to that playlist and preserves the order of existing tracks. After verifying that all planned IDs are present, the tool saves a receipt with `plan_id`, `playlist_id`, `url`, and `track_count`. Later calls with the same plan ID return the saved receipt.
+
+A scheduler can call the tools for a new local date each day. Pass the same JSON immediately after either CLI command name, for example `node src/cli.mjs daily_mix_publish '{"plan_id":"<plan_id from preview>"}'`.
 
 ## Session storage and development
 
