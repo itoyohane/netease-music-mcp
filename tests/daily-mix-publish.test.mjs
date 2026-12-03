@@ -26,20 +26,27 @@ function mock(account = 10) {
     calls,
     remote,
     sources: [1, 2],
+    liked: [],
     pageSize: 50,
     async call(endpoint, args) {
       calls.push([endpoint, args]);
       switch (endpoint) {
         case 'login_status':
           return {data: {profile: {userId: account}}};
+        case 'likelist':
+          assert.equal(args.uid, account);
+          return {ids: client.liked};
         case 'recommend_songs':
           return {data: {dailySongs: []}};
         case 'cloudsearch':
           return {result: {playlists: [{id: 50, name: 'Jazz', creator: {userId: 9}}]}};
-        case 'playlist_detail':
+        case 'playlist_detail': {
           if (args.id === 50) return {playlist: {id: 50, name: 'Jazz', creator: {userId: 9},
             tracks: client.sources.map(id => ({id, name: `Song ${id}`, ar: [{name: 'A'}]}))}};
-          return {playlist: client.detail ? client.detail(remote.get(args.id)) : remote.get(args.id)};
+          const playlist = remote.get(args.id);
+          const detail = playlist && {...playlist, trackCount: playlist.trackIds.length};
+          return {playlist: client.detail ? client.detail(detail) : detail};
+        }
         case 'playlist_create': {
           const id = 500 + remote.size;
           remote.set(id, {id, name: args.name, privacy: args.privacy, creator: {userId: account}, trackIds: []});
@@ -102,9 +109,11 @@ test('incomplete plans can be re-evaluated and only recent successful publicatio
 
   client.sources = [1, 2];
   const complete = await previewDailyMix(client, spec, dir);
-  assert.equal(complete.plan_id, incomplete.plan_id);
+  assert.notEqual(complete.plan_id, incomplete.plan_id);
+  await assert.rejects(publishDailyMix(client, incomplete, dir), /找不到/);
   assert.equal(complete.complete, true);
-  await publishDailyMix(client, complete, dir);
+  const published = await publishDailyMix(client, complete, dir);
+  client.remote.get(published.playlist_id).trackIds = [];
   client.sources = [1, 2, 3, 4];
   assert.deepEqual(ids(await previewDailyMix(client, {...spec, date: '2026-07-08'}, dir)), [3, 4]);
   const otherProfile = await previewDailyMix(client, {...spec, date: '2026-07-08', profile_id: 'other', count: 4}, dir);
@@ -148,16 +157,67 @@ test('partial addition retries only missing IDs after verifying the known playli
   await assert.rejects(publishDailyMix(client, plan, dir), /未确认所有曲目/);
   const playlist = client.remote.get(500);
   const originalOwner = playlist.creator.userId;
+  const scans = countCalls(client, 'likelist');
   playlist.creator.userId = 8;
   await assert.rejects(publishDailyMix(client, plan, dir), /所有者/);
   assert.equal(countCalls(client, 'playlist_tracks'), 1);
   playlist.creator.userId = originalOwner;
   playlist.name = 'Renamed after the partial write';
+  client.liked = plan.tracks.map(track => track.id);
+  await assert.rejects(publishDailyMix(client, plan, dir), /已暂停补歌/);
+  assert.equal(countCalls(client, 'playlist_tracks'), 1);
+  client.liked = [playlist.trackIds[0].id];
   client.add = undefined;
   await publishDailyMix(client, plan, dir);
   assert.deepEqual(ids({tracks: playlist.trackIds}), [1, 2, 99]);
   assert.equal(countCalls(client, 'playlist_create'), 1);
   assert.equal(countCalls(client, 'playlist_tracks'), 2);
+  assert.equal(countCalls(client, 'likelist'), scans + 2);
+});
+
+test('a fresh library check blocks stale publication and refreshing replaces its plan ID', async t => {
+  const dir = await state(t);
+  const client = mock();
+  client.sources = [1, 2, 3, 4];
+  const original = await previewDailyMix(client, spec, dir);
+  assert.equal(countCalls(client, 'likelist'), 1);
+
+  const [liked, saved] = ids(original);
+  client.liked = [liked];
+  client.remote.set(498, {id: 498, name: 'Saved playlist', creator: {userId: 99}, trackIds: [{id: saved}]});
+  await assert.rejects(publishDailyMix(client, original, dir), /请重新预览/);
+  assert.equal(countCalls(client, 'playlist_create'), 0);
+
+  const refreshed = await previewDailyMix(client, spec, dir);
+  assert.equal(countCalls(client, 'likelist'), 3);
+  assert.notEqual(refreshed.plan_id, original.plan_id);
+  assert.deepEqual(ids(refreshed), client.sources.filter(id => id !== liked && id !== saved));
+  await assert.rejects(publishDailyMix(client, original, dir), /找不到/);
+  const result = await publishDailyMix(client, refreshed, dir);
+  assert.deepEqual(await publishDailyMix(client, refreshed, dir), result);
+  assert.equal(countCalls(client, 'likelist'), 4);
+});
+
+test('legacy previews are reselected and cached plans require a verified library before use', async t => {
+  const dir = await state(t);
+  const client = mock();
+  const original = await previewDailyMix(client, spec, dir);
+  const libraryCache = path.join(dir, 'daily-mix');
+  const [file] = await fs.readdir(libraryCache);
+  const cache = path.join(libraryCache, file);
+  const plans = JSON.parse(await fs.readFile(cache, 'utf8'));
+  const [entry] = Object.values(plans);
+  delete entry.library_checked;
+  delete entry.library_warnings;
+  await fs.writeFile(cache, JSON.stringify(plans));
+
+  const refreshed = await previewDailyMix(client, spec, dir);
+  assert.equal(refreshed.plan_id, original.plan_id);
+  assert.equal(countCalls(client, 'cloudsearch'), 2);
+  client.liked = undefined;
+  await assert.rejects(previewDailyMix(client, spec, dir), /无法完整核实/);
+  await assert.rejects(publishDailyMix(client, refreshed, dir), /无法完整核实/);
+  assert.equal(countCalls(client, 'playlist_create'), 0);
 });
 
 test('an unexpected create receipt ID or title never binds an unrelated playlist', async t => {
@@ -187,6 +247,7 @@ test('ambiguous creation requires one owned marker match across all pages', asyn
   client.afterCreate = () => { throw new Error('response lost'); };
   const plan = await previewDailyMix(client, spec, dir);
   await assert.rejects(publishDailyMix(client, plan, dir), /结果待确认/);
+  const priorListCalls = countCalls(client, 'user_playlist');
   const playlist = client.remote.get(500);
   client.remote.clear();
   client.remote.set(700, {...playlist, id: 700, creator: {userId: 9}});
@@ -206,7 +267,7 @@ test('ambiguous creation requires one owned marker match across all pages', asyn
   client.detail = undefined;
   assert.equal((await publishDailyMix(client, plan, dir)).playlist_id, 500);
   assert.equal(countCalls(client, 'playlist_create'), 1);
-  assert.equal(countCalls(client, 'user_playlist'), 10);
+  assert.equal(countCalls(client, 'user_playlist') - priorListCalls, 12);
 });
 
 test('a competing process waits for its live owner then recovers the saved intent after a crash', {timeout: 10000}, async t => {
@@ -219,6 +280,8 @@ test('a competing process waits for its live owner then recovers the saved inten
     const [directory, plan_id] = process.argv.slice(1);
     await publishDailyMix({async call(endpoint, args) {
       if (endpoint === 'login_status') return {data: {profile: {userId: 10}}};
+      if (endpoint === 'likelist') return {ids: []};
+      if (endpoint === 'user_playlist') return {playlist: [], more: false};
       if (endpoint !== 'playlist_create') throw new Error(endpoint);
       console.log(JSON.stringify(args));
       setInterval(() => {}, 1000);
@@ -233,9 +296,10 @@ test('a competing process waits for its live owner then recovers the saved inten
   })]);
   const {name, privacy} = JSON.parse(line);
   client.remote.set(501, {id: 501, name, privacy, creator: {userId: 10}, trackIds: []});
+  const priorListCalls = countCalls(client, 'user_playlist');
   const competing = publishDailyMix(client, plan, dir);
   await delay(125);
-  assert.equal(countCalls(client, 'user_playlist'), 0);
+  assert.equal(countCalls(client, 'user_playlist'), priorListCalls);
   assert.equal(countCalls(client, 'playlist_create'), 0);
   child.kill('SIGKILL');
   await exit;

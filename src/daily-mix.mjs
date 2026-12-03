@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {DAILY_MIX_PLAN_ID_PATTERN} from './daily-mix-input.mjs';
+import {readDailyMixLibrary} from './daily-mix-library.mjs';
 import {selectDailyMix} from './daily-mix-selection.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -168,13 +169,23 @@ export function previewDailyMix(music, spec, stateDir) {
     if (existing && existing.spec !== specJson) {
       throw new Error('同一账号、配置档案和日期已有不同参数的日常混合计划。');
     }
-    if (existing?.preview.complete) return existing.preview;
+    if (existing?.publication) return existing.preview;
+
+    const library = await readDailyMixLibrary(music, account);
+    const previousIds = existing?.preview.tracks.map(track => positiveId(track.id));
+    if (existing?.preview.complete && existing.library_checked === true &&
+      !previousIds.some(id => library.ids.has(id)) &&
+      JSON.stringify(existing.library_warnings) === JSON.stringify(library.warnings)) {
+      return existing.preview;
+    }
 
     const seed = hash(JSON.stringify(['daily-mix', account, spec.profile_id, spec.date]));
-    const selected = await selectDailyMix(music, spec, {seed, recentIds: recentTracks(plans, spec)});
+    const selected = await selectDailyMix(music, spec, {seed, recentIds: recentTracks(plans, spec), accountId: account, library});
+    const unchanged = previousIds?.length === selected.tracks.length &&
+      selected.tracks.every((track, index) => positiveId(track.id) === previousIds[index]);
     // Use the JSON shape for both the first response and replays from disk.
     const preview = JSON.parse(JSON.stringify({
-      plan_id: existing?.preview.plan_id ?? randomBytes(32).toString('hex'),
+      plan_id: unchanged ? existing.preview.plan_id : randomBytes(32).toString('hex'),
       profile_id: spec.profile_id,
       date: spec.date,
       count: spec.count,
@@ -183,7 +194,7 @@ export function previewDailyMix(music, spec, stateDir) {
       warnings: selected.warnings,
       complete: selected.complete,
     }));
-    plans[key] = {spec: specJson, preview};
+    plans[key] = {spec: specJson, preview, library_checked: true, library_warnings: library.warnings};
     await save();
     return preview;
   });
@@ -285,6 +296,10 @@ export async function publishDailyMix(music, {plan_id: planId}, stateDir) {
       if (recovered) {
         candidate = {id: await recoverPlaylist(music, account, name)};
       } else {
+        const library = await readDailyMixLibrary(music, account);
+        if (ids.some(trackId => library.ids.has(trackId))) {
+          throw new Error('计划中已有曲目进入当前音乐库，请重新预览日常混合计划后再发布。');
+        }
         plan.publication = {name};
         await save();
         candidate = await createPlaylist(music, name);
@@ -303,6 +318,12 @@ export async function publishDailyMix(music, {plan_id: planId}, stateDir) {
       present ??= await playlistTracks(music, account, target);
       const missing = ids.filter(trackId => !present.has(trackId));
       if (missing.length) {
+        if (publication) {
+          const library = await readDailyMixLibrary(music, account);
+          if (missing.some(trackId => library.ids.has(trackId))) {
+            throw new Error('待补入的曲目已在当前音乐库中，已暂停补歌并保留现有歌单。');
+          }
+        }
         try {
           await music.call('playlist_tracks', {op: 'add', pid: id, tracks: missing.join(',')});
         } catch {

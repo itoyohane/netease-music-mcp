@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {songView} from './core.mjs';
+import {readDailyMixLibrary} from './daily-mix-library.mjs';
 
 const SEARCH_TERMS = 4;
 const SEARCH_RESULTS = 20;
@@ -229,8 +230,9 @@ function renderTrack(slot, details, dailyIds) {
   return {...details.get(candidate.id), genre: genre.name, reason, evidence, exploration};
 }
 
-export async function selectDailyMix(music, spec, {seed, recentIds = []} = {}) {
-  const warnings = new Set();
+export async function selectDailyMix(music, spec, {seed, recentIds = [], accountId, library} = {}) {
+  const accountLibrary = library ?? await readDailyMixLibrary(music, accountId);
+  const warnings = new Set(accountLibrary.warnings);
   const recent = new Set([...recentIds].map(idOf));
   const details = new Map();
   const playlists = new Map();
@@ -264,7 +266,7 @@ export async function selectDailyMix(music, spec, {seed, recentIds = []} = {}) {
 
     function include(entry, evidence) {
       const id = remember(entry);
-      if (!id || excluded.has(id) || (spec.exclude_recent && recent.has(id))) return;
+      if (!id || accountLibrary.ids.has(id) || excluded.has(id) || (spec.exclude_recent && recent.has(id))) return;
       if (!candidates.has(id)) candidates.set(id, {id, playlists: new Map(), curators: new Set(), similar: new Map()});
       const candidate = candidates.get(id);
       if (evidence.source === 'style_tag') candidate.style = evidence;

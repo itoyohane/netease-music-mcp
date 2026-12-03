@@ -1,6 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {selectDailyMix} from '../src/daily-mix-selection.mjs';
+import {selectDailyMix as select} from '../src/daily-mix-selection.mjs';
+
+const accountId = 42;
+const selectDailyMix = (music, spec, options) => select(music, spec, {accountId, ...options});
 
 const song = id => ({id, name: `Song ${id}`, ar: [{name: `Artist ${id}`}]});
 const genre = (name, options = {}) => ({name, weight: 1, aliases: [], seed_song_ids: [], ...options});
@@ -8,11 +11,14 @@ const spec = (genres, options = {}) => ({
   profile_id: 'mix', date: '2026-07-17', count: 1, genres,
   exploration_count: 0, exclude_recent: false, ...options,
 });
-function fixture({search = {}, playlists = {}, style = {}, similar = {}, daily = []} = {}) {
+function fixture({search = {}, playlists = {}, style = {}, similar = {}, daily = [],
+  likes = [], library = []} = {}) {
   const calls = [];
   const music = {
     async call(endpoint, args, auth) {
       calls.push({endpoint, args, auth});
+      if (endpoint === 'likelist') return {ids: likes};
+      if (endpoint === 'user_playlist') return {playlist: library, more: false};
       if (endpoint === 'cloudsearch') {
         const results = search[args.keywords] ?? [];
         if (results instanceof Error) throw results;
@@ -176,4 +182,26 @@ test('redistributes weighted quotas to reach the count when a cheaper genre can 
   assert.equal(result.complete, true);
   assert.deepEqual(result.distribution, {Ambient: 2, House: 3});
   assert.equal(result.tracks.filter(track => track.exploration).length, 3);
+});
+
+test('filters owned and saved playlist tracks and likes from every evidence source', async () => {
+  const {music, calls} = fixture({
+    likes: [1],
+    library: [playlist(100, 'Owned', accountId), playlist(200, 'Saved', 99)],
+    playlists: {
+      100: {id: 100, trackCount: 1, trackIds: [{id: 2}]},
+      200: {id: 200, trackCount: 1, trackIds: [{id: '3'}]},
+      300: {id: 300, tracks: [song(1), song(2), song(3), song(4)]},
+    },
+    search: {Ambient: [playlist(300, 'Ambient discoveries', 99)]},
+    style: {11: {songs: [song(1), song(2), song(3)]}},
+    similar: {20: [1, 2, 3, 5]},
+    daily: [1, 2, 3, 5],
+  });
+  const input = spec([genre('Ambient', {style_tag_id: 11, seed_song_ids: [20]})], {count: 2, exploration_count: 2});
+  const result = await selectDailyMix(music, input);
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.tracks.map(track => track.id), [4, 5]);
+  assert.deepEqual(calls.slice(0, 2).map(({endpoint, args}) => [endpoint, args.uid]),
+    [['likelist', accountId], ['user_playlist', accountId]]);
 });
