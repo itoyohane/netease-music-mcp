@@ -247,7 +247,7 @@ async function createPlaylist(music, name) {
   }
 }
 
-async function playlistTracks(music, account, {id, recovered, expectedName, markerInReceipt = false}) {
+async function verifiedPlaylist(music, account, {id, recovered, expectedName, markerInReceipt = false}) {
   const {playlist} = await music.call('playlist_detail', {id});
   if (positiveId(playlist?.id) !== id || ownerOf(playlist) !== account) {
     throw new Error('无法验证目标歌单 ID 和所有者。');
@@ -258,6 +258,11 @@ async function playlistTracks(music, account, {id, recovered, expectedName, mark
   if ((recovered || playlist.privacy != null) && Number(playlist.privacy) !== 10) {
     throw new Error('无法验证目标歌单的私密状态。');
   }
+  return playlist;
+}
+
+async function playlistTracks(music, account, target) {
+  const playlist = await verifiedPlaylist(music, account, target);
   if (!Array.isArray(playlist.trackIds) || Number(playlist.trackCount) > playlist.trackIds.length) {
     throw new Error('无法读取目标歌单的完整曲目 ID。');
   }
@@ -282,7 +287,8 @@ export async function publishDailyMix(music, {plan_id: planId}, stateDir) {
     const plan = Object.values(plans).find(entry => entry?.preview?.plan_id === planId);
     if (!plan) throw new Error('当前账号下找不到此日常混合计划。');
     const ids = plannedTracks(plan.preview);
-    const name = `Daily Mix ${plan.preview.date} [${planId.slice(0, 16)}]`;
+    const title = `Daily Mix ${plan.preview.date}`;
+    const name = `${title} [${planId.slice(0, 16)}]`;
     const publication = plan.publication;
     let id = positiveId(publication?.id);
     if (publication !== undefined && (publication?.name !== name ||
@@ -313,8 +319,26 @@ export async function publishDailyMix(music, {plan_id: planId}, stateDir) {
       plan.publication = {name, id, recovered};
       await save();
     }
+    const target = {id, recovered: plan.publication.recovered};
+    if (plan.publication.title_finalized !== true) {
+      const playlist = await verifiedPlaylist(music, account, target);
+      if (typeof playlist.name !== 'string' || !playlist.name.trim()) {
+        throw new Error('未能核实歌单名称，请使用同一计划 ID 重试发布。');
+      }
+      if (playlist.name === name) {
+        try {
+          await music.call('playlist_name_update', {id, name: title});
+        } catch {
+          // The rename may have been applied even if the response was lost.
+        }
+        if ((await verifiedPlaylist(music, account, target)).name !== title) {
+          throw new Error('未能确认歌单已移除计划编号，请使用同一计划 ID 重试发布。');
+        }
+      }
+      plan.publication.title_finalized = true;
+      await save();
+    }
     if (plan.publication.complete !== true) {
-      const target = {id, recovered: plan.publication.recovered};
       present ??= await playlistTracks(music, account, target);
       const missing = ids.filter(trackId => !present.has(trackId));
       if (missing.length) {

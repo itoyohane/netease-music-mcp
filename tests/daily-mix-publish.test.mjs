@@ -53,6 +53,9 @@ function mock(account = 10) {
           if (client.afterCreate) await client.afterCreate();
           return client.createReceipt ?? {id};
         }
+        case 'playlist_name_update':
+          remote.get(args.id).name = args.name;
+          return {};
         case 'playlist_tracks': {
           const playlist = remote.get(args.pid);
           const ids = args.tracks.split(',').map(Number);
@@ -138,6 +141,8 @@ test('verified add recovers a lost response and completed replay preserves edits
     url: 'https://music.163.com/#/playlist?id=500', track_count: 2});
   const playlist = client.remote.get(500);
   assert.equal(playlist.privacy, 10);
+  assert.equal(playlist.name, `Daily Mix ${spec.date}`);
+  assert.equal(countCalls(client, 'playlist_name_update'), 1);
   assert.deepEqual(ids({tracks: playlist.trackIds}), [1, 2]);
   playlist.trackIds = [{id: 99}];
   assert.deepEqual(await publishDailyMix(client, plan, dir), published);
